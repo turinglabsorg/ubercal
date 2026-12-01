@@ -14,6 +14,8 @@ The app has four tabs: **accounts** (the Google accounts and links merged), **ca
 
 ubercal reads every calendar again every five minutes (Google through its sync tokens, links through their ETags) and keeps each share link built and cached. When a calendar app asks for a link whose calendars were read over a minute ago, they are read again first, for at most a few seconds; past that the app gets the copy ready.
 
+**Apps and AI agents** reach a person's ubercal through its MCP server, `https://ubercal.fluxkit.dev/mcp`, once the person allows them (OAuth, below). They work on what the person already merged here, without connecting any Google account again: `get_overview` (Google accounts, calendars and links, share links, booking pages), `list_events` (the merged calendar between two times, series expanded, in a chosen time zone, narrowed to some calendars, a share link or words), `find_free_time` (free intervals inside daily hours, across every calendar and the bookings), `list_bookings`, `list_google_calendars`, `create_event` (into a Google calendar the person owns, through an account that already lets ubercal add events; Google invites the attendees) and `sync_now`. Cora connects to it as its **Ubercal** connector.
+
 It is a [Fluxkit](https://fluxkit.dev) tool, live at **https://ubercal.fluxkit.dev**. Sign-in is the shared Fluxkit Google sign-in; the [privacy policy](https://fluxkit.dev/privacy/) and [terms](https://fluxkit.dev/terms/) live on fluxkit.dev.
 
 ## How it works
@@ -24,6 +26,7 @@ It is a [Fluxkit](https://fluxkit.dev) tool, live at **https://ubercal.fluxkit.d
 - **Time zones** come from the runtime's own tz database: every TZID a feed names gets a VTIMEZONE.
 - **The calendar view** expands series with [ical.js](https://github.com/kewisch/ical.js) from the same text a share link serves, so what the owner sees is what the link shows.
 - **Merging.** An event two calendars share (an invitation seen from two accounts) appears once, from a calendar shown in full when there is one.
+- **Apps (OAuth 2.1 and MCP).** `src/oauth.js` is the authorization server apps discover at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/mcp`: public clients register themselves (`POST /oauth/register`, https or loopback redirect addresses), the person signs in with Google and presses Allow on `/oauth/authorize`, and the app trades the code with PKCE S256 at `/oauth/token`. Access tokens last an hour, refresh tokens rotate on every use and a reused one ends the grant; `/oauth/revoke` ends it too. Codes and tokens are stored only as their SHA-256 and expire through TTL indexes. `src/mcp.js` answers `POST /mcp` (Streamable HTTP, JSON, no session) for a valid bearer token, a 401 with `WWW-Authenticate` otherwise.
 - **Safety.** Google refresh tokens and pasted links are sealed with AES-256-GCM. A pasted link may only reach public addresses: every address a name resolves to is checked when the connection opens, and on every redirect. Share links are 192-bit random addresses that can be replaced at any time.
 
 ## Run it

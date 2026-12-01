@@ -9,9 +9,10 @@ function moment(time) {
   return { at: time.toJSDate().toISOString() };
 }
 
-function occurrence(event, start, end, item = event) {
+function occurrence(event, start, end, item = event, details = false) {
   const component = item.component || event.component;
   return {
+    ...(details ? { description: String(item.description || "").trim().slice(0, 1000) } : {}),
     source: component.getFirstPropertyValue("x-ubercal-source") || "",
     show: component.getFirstPropertyValue("x-ubercal-show") || "full",
     title: item.summary || "",
@@ -24,8 +25,8 @@ function occurrence(event, start, end, item = event) {
   };
 }
 
-/** Occurrences overlapping [from, to), oldest first; series, moved and cancelled occurrences resolved. */
-export function occurrences(ics, from, to) {
+/** Occurrences overlapping [from, to), oldest first; series, moved and cancelled occurrences resolved. With details, each carries its description. */
+export function occurrences(ics, from, to, { details = false } = {}) {
   const calendar = new ICAL.Component(ICAL.parse(ics));
   for (const zone of calendar.getAllSubcomponents("vtimezone")) {
     const timezone = new ICAL.Timezone(zone);
@@ -48,14 +49,14 @@ export function occurrences(ics, from, to) {
   for (const event of [...masters.values(), ...loose]) {
     if (found.length >= MAX_OCCURRENCES) break;
     if (!event.isRecurring()) {
-      if (overlaps(event.startDate, event.endDate)) found.push(occurrence(event, event.startDate, event.endDate));
+      if (overlaps(event.startDate, event.endDate)) found.push(occurrence(event, event.startDate, event.endDate, event, details));
       continue;
     }
     const iterator = event.iterator();
     for (let next = iterator.next(), steps = 0; next && steps < MAX_STEPS && found.length < MAX_OCCURRENCES; next = iterator.next(), steps += 1) {
       if (next.compare(rangeEnd) >= 0) break;
-      const details = event.getOccurrenceDetails(next);
-      if (overlaps(details.startDate, details.endDate)) found.push(occurrence(event, details.startDate, details.endDate, details.item));
+      const instance = event.getOccurrenceDetails(next);
+      if (overlaps(instance.startDate, instance.endDate)) found.push(occurrence(event, instance.startDate, instance.endDate, instance.item, details));
     }
   }
   return found

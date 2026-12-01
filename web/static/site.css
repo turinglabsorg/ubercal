@@ -791,3 +791,23 @@ footer { margin-top: clamp(4rem, 9vw, 6.5rem); border-top: 2px solid var(--line)
   .ranges { min-height: 0; }
   .time { min-width: 0; }
 }
+
+/* consent: an app asks to use the person's ubercal */
+.consent { display: grid; place-items: start center; padding: clamp(1rem, 6vh, 4rem) 0 4rem; }
+.consent-card { width: min(100%, 34rem); }
+.consent-body { display: grid; gap: 1rem; padding: 1.3rem 1.2rem 1.4rem; }
+.consent-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .7rem; margin: 0; }
+.consent-who strong { font-family: var(--display); font-size: clamp(1.3rem, 4vw, 1.7rem); font-weight: 800; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.consent-who span { color: var(--ink-3); font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.consent-lede { margin: 0; color: var(--ink-2); font-weight: 500; overflow-wrap: anywhere; }
+.consent-lede strong { color: var(--ink); }
+.consent-list { display: grid; gap: .55rem; margin: 0; padding: 0; list-style: none; }
+.consent-list li { display: grid; grid-template-columns: 4.2rem 1fr; align-items: start; gap: .7rem; padding: .7rem .8rem; border: 2px solid var(--line); border-radius: 12px; background: var(--surface-2); font-weight: 500; }
+.consent-tag { display: inline-grid; place-items: center; height: 1.7rem; border: 2px solid var(--line); border-radius: 999px; color: var(--on-pop); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.consent-tag.read { background: var(--green); }
+.consent-tag.sync { background: var(--yellow); }
+.consent-tag.write { background: var(--pink); }
+.consent-note { margin: 0; color: var(--ink-3); font-size: 13.5px; }
+.consent-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .75rem; margin: .3rem 0 0; }
+.consent-actions .btn { min-width: 8rem; }
+@media (max-width: 480px) { .consent-actions .btn { flex: 1 1 8rem; } }
