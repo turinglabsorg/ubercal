@@ -24,6 +24,9 @@ export async function connect(url, password = "") {
     leases: db.collection("leases"),
     pages: db.collection("pages"),
     appointments: db.collection("appointments"),
+    oauthClients: db.collection("oauthClients"),
+    oauthCodes: db.collection("oauthCodes"),
+    oauthTokens: db.collection("oauthTokens"),
   };
   await Promise.all([
     collections.users.createIndex({ googleSub: 1 }, { unique: true }),
@@ -39,6 +42,11 @@ export async function connect(url, password = "") {
     collections.pages.createIndex({ slug: 1 }, { unique: true, partialFilterExpression: { slug: { $type: "string" } } }),
     collections.appointments.createIndex({ userId: 1, start: 1 }),
     collections.appointments.createIndex({ pageId: 1, createdAt: 1 }),
+    // Apps a person let in (OAuth): codes and tokens are found by their hash (_id) and leave on their own when they expire.
+    collections.oauthCodes.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    collections.oauthTokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    collections.oauthTokens.createIndex({ family: 1 }),
+    collections.oauthTokens.createIndex({ userId: 1 }),
   ]);
   return collections;
 }

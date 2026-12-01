@@ -145,9 +145,9 @@ export class Google {
     }));
   }
 
-  /** A booked meeting written into a calendar; Google sends the invitation to the attendees. */
-  async insertEvent(accessToken, calendarId, event, { meet = false } = {}) {
-    return this.api(accessToken, `/calendars/${encodeURIComponent(calendarId)}/events`, { sendUpdates: "all", ...(meet ? { conferenceDataVersion: 1 } : {}) }, event);
+  /** An event written into a calendar (a booked meeting, or one an authorised app adds); Google sends the invitation to the attendees unless sendUpdates is none. */
+  async insertEvent(accessToken, calendarId, event, { meet = false, sendUpdates = "all" } = {}) {
+    return this.api(accessToken, `/calendars/${encodeURIComponent(calendarId)}/events`, { sendUpdates, ...(meet ? { conferenceDataVersion: 1 } : {}) }, event);
   }
 
   /**

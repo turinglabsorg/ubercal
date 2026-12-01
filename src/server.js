@@ -17,6 +17,9 @@ import { normalizeUrl } from "./net.js";
 import { feedWindow } from "./window.js";
 import { open, seal, signJson, token, verifyJson } from "./secrets.js";
 import { accessToken, freshenFeed, rebuildFeeds, syncSource } from "./sync.js";
+import { consentPage, problemPage } from "./consent.js";
+import { createMcp } from "./mcp.js";
+import { createOAuth, OAuthError } from "./oauth.js";
 
 // The Fluxkit session: every Fluxkit tool on a fluxkit.dev subdomain reads the same signed cookie.
 const SESSION = "fluxkit_session";
@@ -78,6 +81,29 @@ async function readJson(req) {
   }
 }
 
+/** A small body as an object: an HTML form or JSON, as OAuth clients send either. */
+async function readForm(req, limit = 16 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new HttpError(413, "Too large.");
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  if (/^application\/json\b/i.test(req.headers["content-type"] || "")) {
+    try {
+      const data = JSON.parse(text || "{}");
+      if (data && typeof data === "object" && !Array.isArray(data)) return data;
+    } catch {}
+    throw new HttpError(400, "Send a JSON object.");
+  }
+  return Object.fromEntries(new URLSearchParams(text));
+}
+
+// Apps acting for a person (OAuth and MCP) may call from a browser: these answers carry no cookie and allow any origin.
+const OPEN = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Session-Id", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id" };
+
 function objectId(value) {
   try { return new ObjectId(String(value)); } catch { throw new HttpError(404, "Not found."); }
 }
@@ -96,6 +122,8 @@ export function createServer(context, config) {
   const redirectUri = `${publicUrl}/auth/google/callback`;
   const webDir = config.webDir;
   const recent = new Map();
+  const oauth = createOAuth(context, { publicUrl });
+  const mcp = createMcp(context, { publicUrl });
 
   const host = new URL(publicUrl).hostname;
   const sharedDomain = config.cookieDomain && (host === config.cookieDomain || host.endsWith(`.${config.cookieDomain}`)) ? config.cookieDomain : "";
@@ -625,7 +653,7 @@ export function createServer(context, config) {
       await removeSources(user, {});
       await Promise.all([
         db.feeds.deleteMany({ userId: user._id }), db.pages.deleteMany({ userId: user._id }), db.appointments.deleteMany({ userId: user._id }),
-        db.connections.deleteMany({ userId: user._id }), db.users.deleteOne({ _id: user._id }),
+        db.connections.deleteMany({ userId: user._id }), db.oauthTokens.deleteMany({ userId: user._id }), db.users.deleteOne({ _id: user._id }),
       ]);
       return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie("", 0) });
     }
@@ -738,10 +766,102 @@ export function createServer(context, config) {
     throw new HttpError(404, "Not found.");
   }
 
+  /* ---------- apps acting for the person: OAuth and MCP ---------- */
+
+  const clientIp = (req) => String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress || "";
+  const oauthError = (res, error) => send(res, error.status || 400, { error: error.code, error_description: error.message }, OPEN);
+  const consentHeaders = (redirectUri) => ({ ...PAGE_HEADERS, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+    // The form's answer is a redirect to the app: the browser allows it only when form-action names the app's origin.
+    "Content-Security-Policy": PAGE_HEADERS["Content-Security-Policy"].replace("form-action 'self'", `form-action 'self'${redirectUri ? ` ${new URL(redirectUri).origin}` : ""}`) });
+  const html = (res, status, body, headers) => { res.writeHead(status, headers); res.end(body); };
+
+  async function oauthRoute(req, res, url, path) {
+    if (req.method === "OPTIONS") { res.writeHead(204, OPEN); return res.end(); }
+    if (/^\/\.well-known\/oauth-authorization-server(?:\/mcp)?$/.test(path) && req.method === "GET") return send(res, 200, oauth.metadata(), { ...OPEN, "Cache-Control": "public, max-age=3600" });
+    if (/^\/\.well-known\/oauth-protected-resource(?:\/mcp)?$/.test(path) && req.method === "GET") return send(res, 200, oauth.resourceMetadata(), { ...OPEN, "Cache-Control": "public, max-age=3600" });
+    if (path === "/oauth/register" && req.method === "POST") {
+      try {
+        throttle(`register:${clientIp(req)}`, 20, 3600000);
+        return send(res, 201, await oauth.register(await readForm(req)), OPEN);
+      } catch (error) {
+        if (error instanceof OAuthError) return oauthError(res, error);
+        if (error instanceof HttpError) return send(res, error.status, { error: error.status === 429 ? "slow_down" : "invalid_client_metadata", error_description: error.message }, OPEN);
+        throw error;
+      }
+    }
+    if (path === "/oauth/token" && req.method === "POST") {
+      try {
+        throttle(`token:${clientIp(req)}`, 120, 60000);
+        return send(res, 200, await oauth.exchange(await readForm(req)), { ...OPEN, Pragma: "no-cache" });
+      } catch (error) {
+        if (error instanceof OAuthError) return oauthError(res, error);
+        if (error instanceof HttpError) return send(res, error.status, { error: "invalid_request", error_description: error.message }, OPEN);
+        throw error;
+      }
+    }
+    if (path === "/oauth/revoke" && req.method === "POST") {
+      await oauth.revoke(await readForm(req));
+      return send(res, 200, {}, OPEN);
+    }
+    if (path === "/oauth/authorize" && req.method === "GET") {
+      const checked = await oauth.authorization(Object.fromEntries(url.searchParams));
+      if (checked.page) return html(res, 400, problemPage(checked.page), consentHeaders(""));
+      if (checked.redirect) return redirect(res, checked.redirect);
+      const user = await currentUser(req);
+      if (!user) return redirect(res, `/auth/google?next=${encodeURIComponent(`${path}${url.search}`)}`);
+      const request = signJson(sessionKey, { ...checked.request, sub: user.googleSub, exp: context.now() + 10 * 60000 });
+      const canAdd = (await db.connections.find({ userId: user._id, status: { $ne: "revoked" } }, { projection: { scope: 1 } }).toArray()).some((item) => canWrite(item.scope));
+      return html(res, 200, consentPage({ clientName: checked.request.clientName, redirectHost: new URL(checked.request.redirectUri).host, email: user.email, request, canAdd }), consentHeaders(checked.request.redirectUri));
+    }
+    if (path === "/oauth/authorize" && req.method === "POST") {
+      const from = req.headers.origin;
+      if (from && from !== origin) throw new HttpError(403, "Wrong origin.");
+      const form = await readForm(req);
+      const request = verifyJson(sessionKey, form.request, context.now());
+      const user = await currentUser(req);
+      if (!request || !user || String(user.googleSub) !== String(request.sub)) return html(res, 400, problemPage("This page waited too long or was opened as someone else. Start again from the app."), consentHeaders(""));
+      if (form.decision !== "allow") {
+        const back = new URL(request.redirectUri);
+        for (const [key, value] of Object.entries({ error: "access_denied", error_description: "The person did not allow it.", state: request.state, iss: publicUrl })) if (value !== undefined) back.searchParams.set(key, value);
+        return redirect(res, back.href);
+      }
+      return redirect(res, await oauth.issueCode(user, request));
+    }
+    throw new HttpError(404, "Not found.");
+  }
+
+  async function mcpRoute(req, res) {
+    if (req.method === "OPTIONS") { res.writeHead(204, OPEN); return res.end(); }
+    const challenge = (error) => `Bearer resource_metadata="${publicUrl}/.well-known/oauth-protected-resource/mcp", scope="calendar"${error ? `, error="${error}"` : ""}`;
+    if (req.method !== "POST") return send(res, 405, { error: "This MCP server answers POST with JSON." }, { ...OPEN, Allow: "POST, OPTIONS" });
+    const user = await oauth.authenticate(req.headers.authorization);
+    if (!user) return send(res, 401, { error: "Connect ubercal first: OAuth at /.well-known/oauth-authorization-server." }, { ...OPEN, "WWW-Authenticate": challenge(req.headers.authorization ? "invalid_token" : "") });
+    throttle(`mcp:${user._id}`, 120, 60000);
+    let message;
+    try {
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 256 * 1024) throw new HttpError(413, "Too large.");
+        chunks.push(chunk);
+      }
+      message = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      return send(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, OPEN);
+    }
+    const answers = (await Promise.all((Array.isArray(message) ? message.slice(0, 20) : [message]).map((item) => mcp.handle(user, item)))).filter(Boolean);
+    if (!answers.length) { res.writeHead(202, OPEN); return res.end(); }
+    return send(res, 200, Array.isArray(message) ? answers : answers[0], OPEN);
+  }
+
   async function handle(req, res) {
     const url = new URL(req.url, publicUrl);
     const path = url.pathname;
     if (path === "/healthz") return send(res, 200, "ok");
+    if (path === "/mcp") return mcpRoute(req, res);
+    if (path.startsWith("/oauth/") || path.startsWith("/.well-known/oauth-")) return oauthRoute(req, res, url, path);
     const feedMatch = /^\/feed\/([A-Za-z0-9_-]{16,64})(?:\.ics)?$/.exec(path);
     if (feedMatch && (req.method === "GET" || req.method === "HEAD")) return serveFeed(req, res, feedMatch[1]);
     const bookMatch = /^\/book\/([A-Za-z0-9_-]{3,64})(?:\/(info|slots|reserve))?$/.exec(path);
