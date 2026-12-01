@@ -152,6 +152,27 @@ describe("OAuth for apps", () => {
 });
 
 describe("the MCP server", () => {
+  test("bookings made on the person's pages, with guest, notes, Meet link and answer", async (t) => {
+    const { running, cookie, tokens } = await connected(t);
+    const page = (await api(running, cookie, "GET", "/me")).data.pages[0];
+    const token = new URL(page.url).pathname.split("/").pop();
+    const booked = await request(running.base, `/book/${token}/reserve`, { method: "POST", origin: running.origin, body: { duration: 30, start: "2026-11-02T09:00:00.000Z", name: "Bob Rossi", email: "bob@example.com", notes: "About the launch" } });
+    assert.equal(booked.status, 201);
+    const found = await call(running, tokens.access_token, "list_bookings", { from: "2026-11-01", to: "2026-11-30", time_zone: "Europe/Rome" });
+    assert.equal(found.time_zone, "Europe/Rome");
+    assert.equal(found.bookings.length, 1);
+    const [entry] = found.bookings;
+    assert.equal(entry.guest, "Bob Rossi");
+    assert.equal(entry.email, "bob@example.com");
+    assert.equal(entry.page, page.name);
+    assert.equal(entry.status, "confirmed");
+    assert.equal(entry.answer, "needsAction");
+    assert.equal(entry.notes, "About the launch");
+    assert.match(entry.meet, /^https:\/\/meet\.google\.com\//);
+    assert.match(entry.start, /^2026-11-02T10:00/);
+    assert.deepEqual((await call(running, tokens.access_token, "list_bookings", { from: "2026-12-01", to: "2026-12-31" })).bookings, []);
+  });
+
   test("without a token it answers 401 with where to authorise", async (t) => {
     const google = await fakeGoogle();
     t.after(google.close);
