@@ -453,4 +453,29 @@ describe("Fluxkit connector callback", () => {
     assert.equal(loc.pathname, "/api/auth/google/callback");
     assert.equal(loc.searchParams.get("error"), "access_denied");
   });
+
+  test("awadmin OIDC form_post callbacks are forwarded to the fixed admin.alienwatch.buzz endpoint without touching the calendar session", async (t) => {
+    const running = await startApp(t);
+    const state = "awadmin.abc123def456ghi789jkl012";
+    const post = await fetch(running.base + "/auth/google/callback", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ state, id_token: "hdr.payload.sig" }).toString(),
+      redirect: "manual",
+    });
+    assert.equal(post.status, 200);
+    assert.equal(post.headers.get("set-cookie"), null);
+    assert.match(post.headers.get("content-security-policy") || "", /form-action https://admin.alienwatch.buzz/);
+    const html = await post.text();
+    assert.match(html, /action="https://admin.alienwatch.buzz/auth/google/callback"/);
+    assert.match(html, /name="state" value="awadmin.abc123def456ghi789jkl012"/);
+    assert.match(html, /name="id_token" value="hdr.payload.sig"/);
+
+    const getErr = await request(running.base, `/auth/google/callback?${new URLSearchParams({ state, error: "access_denied" })}`);
+    assert.equal(getErr.status, 302);
+    const loc = new URL(getErr.headers.get("location"));
+    assert.equal(loc.origin, "https://admin.alienwatch.buzz");
+    assert.equal(loc.pathname, "/auth/google/callback");
+    assert.equal(loc.searchParams.get("error"), "access_denied");
+  });
 });
