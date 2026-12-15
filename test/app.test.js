@@ -420,4 +420,37 @@ describe("Fluxkit connector callback", () => {
     const unrelated = await request(running.base,"/auth/google/callback?state=ordinary-calendar-state&code=fixture-code");
     assert.doesNotMatch(unrelated.headers.get("location") || "",/connect\.fluxkit\.dev/);
   });
+
+  test("leadtrkr OIDC form_post callbacks are forwarded to the fixed leadtrkr endpoint without touching the calendar session", async (t) => {
+    const running = await startApp(t);
+    const state = "leadtrkr.abc123def456ghi789jkl012";
+    const post = await fetch(running.base + "/auth/google/callback", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ state, id_token: "hdr.payload.sig" }).toString(),
+      redirect: "manual",
+    });
+    assert.equal(post.status, 200);
+    assert.equal(post.headers.get("set-cookie"), null);
+    assert.match(post.headers.get("content-security-policy") || "", /form-action https:\/\/leadtrkr--notseb\.usecora\.space/);
+    const html = await post.text();
+    assert.match(html, /action="https:\/\/leadtrkr--notseb\.usecora\.space\/api\/auth\/google\/callback"/);
+    assert.match(html, /name="state" value="leadtrkr\.abc123def456ghi789jkl012"/);
+    assert.match(html, /name="id_token" value="hdr\.payload\.sig"/);
+
+    const bad = await fetch(running.base + "/auth/google/callback", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ state: "evil.12345678901234567890", id_token: "x" }).toString(),
+      redirect: "manual",
+    });
+    assert.equal(bad.status, 400);
+
+    const getErr = await request(running.base, `/auth/google/callback?${new URLSearchParams({ state, error: "access_denied" })}`);
+    assert.equal(getErr.status, 302);
+    const loc = new URL(getErr.headers.get("location"));
+    assert.equal(loc.origin, "https://leadtrkr--notseb.usecora.space");
+    assert.equal(loc.pathname, "/api/auth/google/callback");
+    assert.equal(loc.searchParams.get("error"), "access_denied");
+  });
 });

@@ -883,7 +883,32 @@ export function createServer(context, config) {
         next.search = new URLSearchParams({ state, ...(url.searchParams.get("error") ? { error: "denied" } : { code: url.searchParams.get("code") || "" }) });
         return redirect(res, next.href);
       }
+      if (/^leadtrkr\.[A-Za-z0-9_-]{16,256}$/.test(state)) {
+        const next = new URL("https://leadtrkr--notseb.usecora.space/api/auth/google/callback");
+        next.search = new URLSearchParams({ state, error: url.searchParams.get("error") || "cancelled" });
+        return redirect(res, next.href);
+      }
       return finishGoogle(req, res, url);
+    }
+    if (path === "/auth/google/callback" && req.method === "POST") {
+      const form = await readForm(req, 32 * 1024);
+      const state = String(form.state || "");
+      if (!/^leadtrkr\.[A-Za-z0-9_-]{16,256}$/.test(state)) throw new HttpError(400, "Invalid state.");
+      const target = "https://leadtrkr--notseb.usecora.space/api/auth/google/callback";
+      const nonce = randomBytes(16).toString("base64url");
+      const escAttr = (v) => String(v || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      const pairs = [["state", state]];
+      if (form.error) pairs.push(["error", String(form.error)]);
+      else if (form.id_token) pairs.push(["id_token", String(form.id_token)]);
+      const inputs = pairs.map(([k, v]) => `<input type="hidden" name="${k}" value="${escAttr(v)}">`).join("");
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; form-action https://leadtrkr--notseb.usecora.space; frame-ancestors 'none'; base-uri 'none'`,
+      });
+      return res.end(`<!doctype html><meta charset="utf-8"><title>leadtrkr</title><form method="post" action="${target}">${inputs}<noscript><button type="submit">Continue to leadtrkr</button></noscript></form><script nonce="${nonce}">document.forms[0].submit();</script>`);
     }
     if (path === "/auth/session" && req.method === "GET") return send(res, 200, { signedIn: Boolean(await currentUser(req)) });
     if (path === "/auth/logout" && req.method === "POST") {
