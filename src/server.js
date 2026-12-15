@@ -102,6 +102,25 @@ async function readForm(req, limit = 16 * 1024) {
 }
 
 // Apps acting for a person (OAuth and MCP) may call from a browser: these answers carry no cookie and allow any origin.
+const OIDC_RELAYS = [
+  {
+    pattern: /^leadtrkr\.[A-Za-z0-9_-]{16,256}$/,
+    title: "leadtrkr",
+    target: "https://leadtrkr--notseb.usecora.space/api/auth/google/callback",
+    formAction: "https://leadtrkr--notseb.usecora.space",
+  },
+  {
+    pattern: /^awadmin\.[A-Za-z0-9_-]{16,256}$/,
+    title: "Alien Watch Admin",
+    target: "https://admin.alienwatch.buzz/auth/google/callback",
+    formAction: "https://admin.alienwatch.buzz",
+  },
+];
+
+function matchOidcRelay(state) {
+  return OIDC_RELAYS.find((relay) => relay.pattern.test(state)) || null;
+}
+
 const OPEN = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Session-Id", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Expose-Headers": "WWW-Authenticate, Mcp-Session-Id" };
 
 function objectId(value) {
@@ -883,8 +902,9 @@ export function createServer(context, config) {
         next.search = new URLSearchParams({ state, ...(url.searchParams.get("error") ? { error: "denied" } : { code: url.searchParams.get("code") || "" }) });
         return redirect(res, next.href);
       }
-      if (/^leadtrkr\.[A-Za-z0-9_-]{16,256}$/.test(state)) {
-        const next = new URL("https://leadtrkr--notseb.usecora.space/api/auth/google/callback");
+      const relay = matchOidcRelay(state);
+      if (relay) {
+        const next = new URL(relay.target);
         next.search = new URLSearchParams({ state, error: url.searchParams.get("error") || "cancelled" });
         return redirect(res, next.href);
       }
@@ -893,8 +913,8 @@ export function createServer(context, config) {
     if (path === "/auth/google/callback" && req.method === "POST") {
       const form = await readForm(req, 32 * 1024);
       const state = String(form.state || "");
-      if (!/^leadtrkr\.[A-Za-z0-9_-]{16,256}$/.test(state)) throw new HttpError(400, "Invalid state.");
-      const target = "https://leadtrkr--notseb.usecora.space/api/auth/google/callback";
+      const relay = matchOidcRelay(state);
+      if (!relay) throw new HttpError(400, "Invalid state.");
       const nonce = randomBytes(16).toString("base64url");
       const escAttr = (v) => String(v || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
       const pairs = [["state", state]];
@@ -906,9 +926,9 @@ export function createServer(context, config) {
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
-        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; form-action https://leadtrkr--notseb.usecora.space; frame-ancestors 'none'; base-uri 'none'`,
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; form-action ${relay.formAction}; frame-ancestors 'none'; base-uri 'none'`,
       });
-      return res.end(`<!doctype html><meta charset="utf-8"><title>leadtrkr</title><form method="post" action="${target}">${inputs}<noscript><button type="submit">Continue to leadtrkr</button></noscript></form><script nonce="${nonce}">document.forms[0].submit();</script>`);
+      return res.end(`<!doctype html><meta charset="utf-8"><title>${escAttr(relay.title)}</title><form method="post" action="${relay.target}">${inputs}<noscript><button type="submit">Continue to ${escAttr(relay.title)}</button></noscript></form><script nonce="${nonce}">document.forms[0].submit();</script>`);
     }
     if (path === "/auth/session" && req.method === "GET") return send(res, 200, { signedIn: Boolean(await currentUser(req)) });
     if (path === "/auth/logout" && req.method === "POST") {
