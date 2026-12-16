@@ -118,8 +118,8 @@ const OIDC_RELAYS = [
   {
     pattern: /^buzzadmin\.[A-Za-z0-9_-]{16,256}$/,
     title: "Buzz Admin",
-    target: "https://admin.ragusa.buzz/auth/google/callback",
-    formAction: "https://admin.ragusa.buzz",
+    target: "https://buzz-admin--notseb.usecora.space/api/auth/google/callback",
+    formAction: "https://buzz-admin--notseb.usecora.space",
   },
 ];
 

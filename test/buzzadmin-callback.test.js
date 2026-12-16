@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "../src/server.js";
 import { keyFrom } from "../src/secrets.js";
 
-test("buzzadmin OIDC form_post and error callbacks forward cleanly to admin.ragusa.buzz", async () => {
+test("buzzadmin OIDC form_post and error callbacks forward cleanly to buzz-admin--notseb.usecora.space", async () => {
   const srv = createServer(
     { db: {}, key: keyFrom("test-session-key"), log: () => {} },
     { publicUrl: "https://ubercal.fluxkit.dev", googleClientId: "cid", googleClientSecret: "csec", secureCookies: true },
@@ -20,9 +20,9 @@ test("buzzadmin OIDC form_post and error callbacks forward cleanly to admin.ragu
     });
     assert.equal(post.status, 200);
     assert.equal(post.headers.get("set-cookie"), null);
-    assert.match(post.headers.get("content-security-policy") || "", /form-action https:\/\/admin\.ragusa\.buzz/);
+    assert.match(post.headers.get("content-security-policy") || "", /form-action https:\/\/buzz-admin--notseb\.usecora\.space/);
     const html = await post.text();
-    assert.match(html, /action="https:\/\/admin\.ragusa\.buzz\/auth\/google\/callback"/);
+    assert.match(html, /action="https:\/\/buzz-admin--notseb\.usecora\.space\/api\/auth\/google\/callback"/);
     assert.match(html, /name="state" value="buzzadmin\.abc123def456ghi789jkl012"/);
     assert.match(html, /name="id_token" value="hdr\.payload\.sig"/);
 
@@ -45,12 +45,12 @@ test("buzzadmin OIDC form_post and error callbacks forward cleanly to admin.ragu
     });
     assert.equal(bad.status, 400);
 
-    // GET error callback forwards to admin.ragusa.buzz callback
+    // GET error callback forwards to buzz-admin--notseb.usecora.space callback
     const getErr = await fetch(`${base}/auth/google/callback?${new URLSearchParams({ state, error: "access_denied" })}`, { redirect: "manual" });
     assert.equal(getErr.status, 302);
     const loc = new URL(getErr.headers.get("location"));
-    assert.equal(loc.origin, "https://admin.ragusa.buzz");
-    assert.equal(loc.pathname, "/auth/google/callback");
+    assert.equal(loc.origin, "https://buzz-admin--notseb.usecora.space");
+    assert.equal(loc.pathname, "/api/auth/google/callback");
     assert.equal(loc.searchParams.get("state"), state);
     assert.equal(loc.searchParams.get("error"), "access_denied");
   } finally {
