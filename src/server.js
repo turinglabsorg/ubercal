@@ -115,6 +115,12 @@ const OIDC_RELAYS = [
     target: "https://admin.alienwatch.buzz/auth/google/callback",
     formAction: "https://admin.alienwatch.buzz",
   },
+  {
+    pattern: /^buzzadmin\.[A-Za-z0-9_-]{16,256}$/,
+    title: "Buzz Admin",
+    target: "https://admin.ragusa.buzz/auth/google/callback",
+    formAction: "https://admin.ragusa.buzz",
+  },
 ];
 
 function matchOidcRelay(state) {
